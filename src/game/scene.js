@@ -118,6 +118,7 @@ export class World {
 
     this.lookTarget = new THREE.Vector3(0, 1.45, -10);
     this.shakeAmount = 0;
+    this.camRefY = 0; // 相机跟随的平台高度基准（平滑跟随脚下地面/坡道/车顶）
     this.time = 0;
 
     this.buildLights();
@@ -307,6 +308,7 @@ export class World {
 
   resetScroll() {
     this.shakeAmount = 0;
+    this.camRefY = 0;
     this.camera.fov = 62;
     this.camera.updateProjectionMatrix();
   }
@@ -338,14 +340,21 @@ export class World {
     }
   }
 
-  updateCamera(dt, player, speed) {
+  updateCamera(dt, player, speed, groundY = 0) {
     const k = Math.min(1, dt * 6);
     const targetX = player.x * 0.52;
     this.camera.position.x += (targetX - this.camera.position.x) * k;
-    this.camera.position.y = 3.0 + player.y * 0.24;
+
+    // 相机高度分两部分：
+    // 1) 平台基准 camRefY 完整跟随脚下地面/坡道/车顶（平滑处理落差），
+    //    这样人物在车顶时相对镜头的位置和在地面时完全一致，不会变成仰视
+    // 2) 跳跃高度 air 只部分跟随（0.24），保留跳跃的视觉位移
+    this.camRefY += (groundY - this.camRefY) * Math.min(1, dt * 12);
+    const air = Math.max(0, player.y - groundY);
+    this.camera.position.y = 3.0 + this.camRefY + air * 0.24;
     this.camera.position.z = 5.7;
 
-    this.lookTarget.set(player.x * 0.34, 1.5 + player.y * 0.55, -10);
+    this.lookTarget.set(player.x * 0.34, 1.5 + this.camRefY + air * 0.55, -10);
 
     if (this.shakeAmount > 0.001) {
       this.shakeAmount *= Math.pow(0.02, dt);

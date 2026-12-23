@@ -134,6 +134,8 @@ function frame(now) {
   const dt = FIXED_DT ? 1 / 60 : Math.max(0, Math.min((now - last) / 1000, 0.05));
   last = now;
 
+  let groundY = 0;
+
   if (state === 'playing') {
     speed = Math.min(C.SPEED_MAX, speed + C.SPEED_ACCEL * dt);
     distance += speed * dt;
@@ -141,7 +143,7 @@ function frame(now) {
 
     // 顺序很重要：先推进世界，再算脚下平台，然后更新角色，最后判定碰撞
     spawner.moveWorld(dt, speed);
-    const groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    groundY = spawner.supportAt(player.x, C.PLAYER_Z);
     player.update(dt, speed, true, groundY);
     spawner.resolve(player, {
       onCoin() {
@@ -155,16 +157,17 @@ function frame(now) {
     hud.update({ score, coins, speed, dist: distance });
   } else if (state === 'ready') {
     // 待机演示：角色原地跑，场景缓慢滚动
-    player.update(dt, 11, true, 0);
+    groundY = 0;
+    player.update(dt, 11, true, groundY);
     world.update(dt, 13);
   } else {
     // 结算后角色继续受重力，能正常落回地面
-    const groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    groundY = spawner.supportAt(player.x, C.PLAYER_Z);
     player.update(dt, 0, false, groundY);
     world.update(dt, 0);
   }
 
-  world.updateCamera(dt, player, state === 'playing' ? speed : 8);
+  world.updateCamera(dt, player, state === 'playing' ? speed : 8, groundY);
   world.render();
 
   requestAnimationFrame(frame);
