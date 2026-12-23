@@ -16,6 +16,7 @@ const MAT = {
   cyan: neon(0x22e6ff, 1.7),
   magenta: neon(0xff2fd0, 1.7),
   amber: neon(0xffb31f, 1.6),
+  red: neon(0xff3b30, 2.0),
 };
 
 // 坡道是地形，正反面都要可见
@@ -36,6 +37,8 @@ const TYPES = {
   crate: { w: 1.75, h: 2.15, y0: 0, d: 1.7, roof: 2.15 },
   train: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: 22, roof: C.TRAIN_ROOF_Y },
   ramp: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: C.RAMP_LEN, roof: C.TRAIN_ROOF_Y },
+  // 迎面列车：车顶不能站（没有 roof 字段），整列车都是危险物
+  oncoming: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: 22 },
   // 车顶栏架：立在地铁车顶上的矮栏杆，只能跳过去；lift 表示模型整体抬高到车顶
   roofBarrier: {
     w: 1.95,
@@ -180,6 +183,27 @@ function buildRamp() {
   return g;
 }
 
+/** 迎面列车：朝玩家方向疾驰而来，琥珀色车顶 + 红色车头警示条，和普通列车一眼区分 */
+function buildOncoming() {
+  const g = new THREE.Group();
+  g.add(b(new THREE.BoxGeometry(1.9, 2.5, 22), MAT.dark, 0, 1.25, 0));
+  g.add(b(new THREE.BoxGeometry(1.94, 0.1, 22.05), MAT.amber, 0, 2.55, 0));
+  g.add(b(new THREE.BoxGeometry(0.05, 0.11, 22.05), MAT.amber, -0.96, 1.95, 0));
+  g.add(b(new THREE.BoxGeometry(0.05, 0.11, 22.05), MAT.amber, 0.96, 1.95, 0));
+  g.add(b(new THREE.BoxGeometry(0.04, 0.52, 18), MAT.amber, -0.96, 1.55, 0));
+  g.add(b(new THREE.BoxGeometry(0.04, 0.52, 18), MAT.amber, 0.96, 1.55, 0));
+  // 车底红光
+  g.add(b(new THREE.BoxGeometry(1.94, 0.09, 22.05), MAT.red, 0, 0.07, 0));
+  // 车头（+z 一侧）大灯与警示横条
+  g.add(b(new THREE.BoxGeometry(1.5, 0.2, 0.1), MAT.red, 0, 2.15, 11.03));
+  g.add(b(new THREE.BoxGeometry(0.5, 0.3, 0.1), MAT.amber, -0.55, 0.85, 11.03));
+  g.add(b(new THREE.BoxGeometry(0.5, 0.3, 0.1), MAT.amber, 0.55, 0.85, 11.03));
+  // 车顶两头的警示条
+  g.add(b(new THREE.BoxGeometry(1.72, 0.09, 0.5), MAT.red, 0, 2.56, 10.4));
+  g.add(b(new THREE.BoxGeometry(1.72, 0.09, 0.5), MAT.red, 0, 2.56, -10.4));
+  return g;
+}
+
 /** 车顶栏架：几何从局部 y=0 起画，由 addObstacle 用 lift 抬到车顶高度 */
 function buildRoofBarrier() {
   const g = new THREE.Group();
@@ -197,68 +221,109 @@ const BUILDERS = {
   gate: buildGate,
   crate: buildCrate,
   train: buildTrain,
+  oncoming: buildOncoming,
   ramp: buildRamp,
   roofBarrier: buildRoofBarrier,
 };
 
-const randLane = () => (Math.random() * 3) | 0;
 const shuffle = (a) => a.slice().sort(() => Math.random() - 0.5);
 const pick = (a) => a[(Math.random() * a.length) | 0];
-
-/** 随机取一条不是 lane 的轨道（地面金币用） */
-const otherLane = (lane) => (lane + 1 + ((Math.random() * 2) | 0)) % 3;
-/** lane 的某一条相邻轨道 */
-const neighborLane = (lane) => (lane === 0 ? 1 : lane === 2 ? 1 : Math.random() < 0.5 ? 0 : 2);
 
 const TRAIN_D = 22; // 列车长度，与 TYPES.train.d 保持一致
 
 /** 起跳点到障碍的距离：角色在障碍正上方到达抛物线顶点 */
 const jumpLead = (speed) => speed * (C.JUMP_VELOCITY / C.GRAVITY) + 3;
 
+/** 从空闲车道里挑一条不在 used 里的轨道，没有就返回 -1 */
+function pickOther(sp, used) {
+  const opts = sp.freeLanes().filter((l) => !used.includes(l));
+  return opts.length ? pick(opts) : -1;
+}
+
+/** 从 lanes 里找一对相邻车道（0-1 或 1-2），没有返回 null */
+function adjacentPair(lanes) {
+  const pairs = [];
+  for (let a = 0; a < 3; a++) {
+    if (!lanes.includes(a) || !lanes.includes(a + 1)) continue;
+    pairs.push([a, a + 1]);
+  }
+  return pairs.length ? pick(pairs) : null;
+}
+
+/** 一节车厢：可带车顶金币，或带一根必须跳过去的栏架（金币换成跳跃弧线） */
+function addRoofCar(sp, lane, zc, { coins = true, barrier = false, speed = 0 } = {}) {
+  sp.addObstacle('train', lane, zc);
+  if (barrier) {
+    sp.addObstacle('roofBarrier', lane, zc);
+    sp.addJumpArc(lane, zc, speed, C.TRAIN_ROOF_Y);
+  } else if (coins) {
+    sp.addRoofCoins(lane, zc);
+  }
+}
+
+/** 退化版车顶：只有一条道坡道 + 两节车（第二节带栏架），另一条空闲道铺地面金币 */
+function buildSoloRoof(sp, z, speed) {
+  const lane = pick(sp.freeLanes());
+  const zr = z - 22;
+  const zt = zr - C.RAMP_TO_TRAIN;
+  sp.addObstacle('ramp', lane, zr);
+  sp.addRampCoins(lane, zr);
+  addRoofCar(sp, lane, zt, { speed });
+  addRoofCar(sp, lane, zt - TRAIN_D, { barrier: true, speed });
+  const other = pickOther(sp, [lane]);
+  if (other >= 0) sp.addCoinLine(other, z - 14, 10, C.GROUND_COIN_Y, 2.6);
+}
+
 /**
  * 障碍编组（chunk），一组就是地图循环里的一个图块。
- * 「车顶」系列是主角：
- *   rampRoof  单坡道 + 单车，入门车顶跑
- *   rampLong  坡道 + 两节连挂车厢，车顶中段有栏架必须跳
- *   roofHop   坡道上车顶后，相邻轨并排一节车顶，可以横向跳过去吃金币
- *   doubleRamp 两条道各一套坡道+列车，第三条道跑地面
- *   trainWall 三条道全是列车，只有一条有坡道，必须冲上去
- * 地面系列负责节奏间隙：jumpOne / slideOne / twinBlock / tripleJump / tripleSlide。
+ * 「车顶」系列是主角，权重明显高于地面：
+ *   rampRoof    单坡道 + 单车，入门车顶跑
+ *   rampLong    坡道 + 两节连挂车厢，车顶中段有栏架必须跳
+ *   roofHop     坡道 + 并排两道各两节车厢，车顶栏架 + 邻车顶金币，左右横跳
+ *   roofTriple  三道全是列车（2/3/2 节长短错落），车顶栏架 + 满车顶金币
+ *   roofZigzag  三道阶梯车场：边道 2 节→中道 3 节→另一侧边道 2 节，边跳边躲栏架
+ *   oncomingRoof 两条相邻道跑车顶，第三条道有列车迎面冲来（危险道）
+ *   doubleRamp  两条道各一套坡道 + 两节列车，第三条道跑地面
+ *   trainWall   空闲车道全是两节列车，只有一条有坡道，必须冲上去
+ * 地面系列：jumpOne / slideOne / twinBlock / tripleJump / tripleSlide / oncomingDodge。
+ * 所有图块都用 sp.freeLanes() 选道：有迎面列车在途时自动避开它所在的车道。
  */
-const CHUNKS = [
+export const CHUNKS = [
   // ---- 地面 ----
   {
     id: 'jumpOne',
-    weight: 3,
+    weight: 2,
     minDist: 0,
     build(sp, z, speed) {
-      const lane = randLane();
+      const lane = pick(sp.freeLanes());
       const zb = z - jumpLead(speed);
       sp.addObstacle('barrier', lane, zb);
       sp.addJumpArc(lane, zb, speed);
-      sp.addCoinLine(otherLane(lane), z - 12, 6, C.GROUND_COIN_Y, 2.6);
+      const other = pickOther(sp, [lane]);
+      if (other >= 0) sp.addCoinLine(other, z - 12, 6, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
     id: 'slideOne',
-    weight: 3,
+    weight: 2,
     minDist: 0,
     build(sp, z, speed) {
-      const lane = randLane();
+      const lane = pick(sp.freeLanes());
       const zg = z - 15;
       sp.addObstacle('gate', lane, zg);
       sp.addSlideTrail(lane, zg, speed);
-      sp.addCoinLine(otherLane(lane), z - 8, 6, C.GROUND_COIN_Y, 2.6);
+      const other = pickOther(sp, [lane]);
+      if (other >= 0) sp.addCoinLine(other, z - 8, 6, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
     id: 'twinBlock',
-    weight: 3,
+    weight: 2,
     minDist: 50,
     build(sp, z, speed) {
-      const order = shuffle([0, 1, 2]);
-      const blocked = order.slice(0, 2);
-      const free = order[2];
+      const free = shuffle(sp.freeLanes());
+      const blocked = free.slice(0, Math.min(2, free.length - 1));
+      const clear = free[blocked.length];
       for (const lane of blocked) {
         const type = pick(['barrier', 'gate', 'crate']);
         const zz = z - (12 + Math.random() * 6);
@@ -266,7 +331,7 @@ const CHUNKS = [
         if (type === 'barrier') sp.addJumpArc(lane, zz, speed);
         else if (type === 'gate') sp.addSlideTrail(lane, zz, speed);
       }
-      sp.addCoinLine(free, z - 10, 8, C.GROUND_COIN_Y, 2.6);
+      sp.addCoinLine(clear, z - 10, 8, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
@@ -274,9 +339,10 @@ const CHUNKS = [
     weight: 2,
     minDist: 240,
     build(sp, z, speed) {
+      const lanes = sp.freeLanes();
       const zb = z - jumpLead(speed) - 2;
-      for (const lane of [0, 1, 2]) sp.addObstacle('barrier', lane, zb);
-      sp.addJumpArc(randLane(), zb, speed);
+      for (const lane of lanes) sp.addObstacle('barrier', lane, zb);
+      sp.addJumpArc(pick(lanes), zb, speed);
     },
   },
   {
@@ -284,84 +350,216 @@ const CHUNKS = [
     weight: 2,
     minDist: 420,
     build(sp, z, speed) {
+      const lanes = sp.freeLanes();
       const zg = z - 17;
-      for (const lane of [0, 1, 2]) sp.addObstacle('gate', lane, zg);
-      sp.addSlideTrail(randLane(), zg, speed);
+      for (const lane of lanes) sp.addObstacle('gate', lane, zg);
+      sp.addSlideTrail(pick(lanes), zg, speed);
+    },
+  },
+  {
+    id: 'oncomingDodge',
+    weight: 2,
+    minDist: 340,
+    build(sp, z, speed) {
+      // 迎面车走一条道，另外的空闲道全部架门框：贴着门框滑铲，和迎面车擦身而过
+      const free = sp.freeLanes();
+      const zEnc = z - 26;
+      const laneO = pick(shuffle(free));
+      const gates = free.filter((l) => l !== laneO);
+      if (gates.length && sp.canAddOncoming(laneO, zEnc, speed)) {
+        sp.addOncoming(laneO, zEnc, speed);
+        for (const lane of gates) sp.addObstacle('gate', lane, zEnc);
+        sp.addSlideTrail(pick(gates), zEnc, speed);
+        return;
+      }
+      // 没有迎面车可放（上一列还没走完 / 车道不空）：退化成一道普通门框
+      const lane = pick(free);
+      sp.addObstacle('gate', lane, zEnc);
+      sp.addSlideTrail(lane, zEnc, speed);
+      const other = pickOther(sp, [lane]);
+      if (other >= 0) sp.addCoinLine(other, z - 14, 6, C.GROUND_COIN_Y, 2.6);
     },
   },
 
   // ---- 车顶 ----
   {
     id: 'rampRoof',
-    weight: 4,
+    weight: 3,
     minDist: 0,
     build(sp, z, speed) {
-      const lane = randLane();
+      const lane = pick(sp.freeLanes());
       const zr = z - 20;
       const zt = zr - C.RAMP_TO_TRAIN;
       sp.addObstacle('ramp', lane, zr);
-      sp.addObstacle('train', lane, zt);
       sp.addRampCoins(lane, zr);
-      sp.addRoofCoins(lane, zt);
-      sp.addCoinLine(otherLane(lane), z - 14, 10, C.GROUND_COIN_Y, 2.6);
+      addRoofCar(sp, lane, zt, { speed });
+      const other = pickOther(sp, [lane]);
+      if (other >= 0) sp.addCoinLine(other, z - 14, 10, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
     id: 'rampLong',
-    weight: 4,
-    minDist: 120,
+    weight: 3,
+    minDist: 100,
     build(sp, z, speed) {
-      const lane = randLane();
+      const lane = pick(sp.freeLanes());
       const zr = z - 22;
       const zt1 = zr - C.RAMP_TO_TRAIN;
       const zt2 = zt1 - TRAIN_D;
       sp.addObstacle('ramp', lane, zr);
-      sp.addObstacle('train', lane, zt1);
-      sp.addObstacle('train', lane, zt2);
       sp.addRampCoins(lane, zr);
-      sp.addRoofCoins(lane, zt1);
-      // 第二辆车顶上立一道栏架，只能跳过去（金币弧线铺在栏架上方）
-      sp.addObstacle('roofBarrier', lane, zt2);
-      sp.addJumpArc(lane, zt2, speed, C.TRAIN_ROOF_Y);
-      sp.addCoinLine(otherLane(lane), z - 16, 14, C.GROUND_COIN_Y, 2.6);
+      addRoofCar(sp, lane, zt1, { speed });
+      // 第二辆车顶中段立栏架，只能跳过去（金币弧线铺在栏架上方）
+      addRoofCar(sp, lane, zt2, { barrier: true, speed });
+      const other = pickOther(sp, [lane]);
+      if (other >= 0) sp.addCoinLine(other, z - 16, 14, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
     id: 'roofHop',
     weight: 4,
-    minDist: 300,
+    minDist: 200,
     build(sp, z, speed) {
-      const lane = randLane();
-      const adj = neighborLane(lane);
-      const free = 3 - lane - adj;
+      const free = sp.freeLanes();
+      const pair = adjacentPair(free);
+      if (!pair) {
+        buildSoloRoof(sp, z, speed);
+        return;
+      }
+      const R = pick(pair);
+      const H = pair[0] === R ? pair[1] : pair[0];
       const zr = z - 20;
       const zt = zr - C.RAMP_TO_TRAIN;
-      sp.addObstacle('ramp', lane, zr);
-      sp.addObstacle('train', lane, zt);
-      sp.addObstacle('train', adj, zt);
-      sp.addRampCoins(lane, zr);
-      sp.addRoofCoins(lane, zt);
-      // 相邻车顶也铺金币，上去后可以横跳过去接着吃
-      sp.addRoofCoins(adj, zt);
-      sp.addCoinLine(free, z - 12, 12, C.GROUND_COIN_Y, 2.6);
+      const zt2 = zt - TRAIN_D;
+      sp.addObstacle('ramp', R, zr);
+      sp.addRampCoins(R, zr);
+      // 坡道道：第一节车顶金币，第二节立栏架（跳过去，或提前横跳到邻车）
+      addRoofCar(sp, R, zt, { speed });
+      addRoofCar(sp, R, zt2, { barrier: true, speed });
+      // 相邻道：两节车顶全铺金币，上去后可以左右横跳接着吃
+      addRoofCar(sp, H, zt, { speed });
+      addRoofCar(sp, H, zt2, { speed });
+      const F = pickOther(sp, [R, H]);
+      if (F >= 0) sp.addCoinLine(F, z - 10, 10, C.GROUND_COIN_Y, 2.6);
+    },
+  },
+  {
+    id: 'roofTriple',
+    weight: 4,
+    minDist: 300,
+    build(sp, z, speed) {
+      const free = sp.freeLanes();
+      if (free.length < 3) {
+        buildSoloRoof(sp, z, speed);
+        return;
+      }
+      const R = pick(free);
+      const others = shuffle(free.filter((l) => l !== R));
+      const L3 = others[0];
+      const L2 = others[1];
+      const zt = z - 36;
+      const zr = zt + C.RAMP_TO_TRAIN;
+      // 坡道道：两节，第一节金币，第二节栏架
+      sp.addObstacle('ramp', R, zr);
+      sp.addRampCoins(R, zr);
+      addRoofCar(sp, R, zt, { speed });
+      addRoofCar(sp, R, zt - TRAIN_D, { barrier: true, speed });
+      // 长道：三节，最后一节中段栏架；一路金币，引导横跳到这条道上继续
+      addRoofCar(sp, L3, zt, { speed });
+      addRoofCar(sp, L3, zt - TRAIN_D, { speed });
+      addRoofCar(sp, L3, zt - 2 * TRAIN_D, { barrier: true, speed });
+      // 另一条两节，全金币
+      addRoofCar(sp, L2, zt, { speed });
+      addRoofCar(sp, L2, zt - TRAIN_D, { speed });
+    },
+  },
+  {
+    id: 'roofZigzag',
+    weight: 4,
+    minDist: 450,
+    build(sp, z, speed) {
+      const free = sp.freeLanes();
+      if (free.length < 3) {
+        buildSoloRoof(sp, z, speed);
+        return;
+      }
+      const R = pick([0, 2]); // 坡道在边道：R(2节) → M(3节) → F(2节) 左右横跳
+      const M = 1;
+      const F = R === 0 ? 2 : 0;
+      const zt = z - 34;
+      const zr = zt + C.RAMP_TO_TRAIN;
+      sp.addObstacle('ramp', R, zr);
+      sp.addRampCoins(R, zr);
+      // R：两节，第二节栏架 —— 跳过去或提前横跳到中道
+      addRoofCar(sp, R, zt, { speed });
+      addRoofCar(sp, R, zt - TRAIN_D, { barrier: true, speed });
+      // M：三节全金币，作为中转主道
+      addRoofCar(sp, M, zt, { speed });
+      addRoofCar(sp, M, zt - TRAIN_D, { speed });
+      addRoofCar(sp, M, zt - 2 * TRAIN_D, { speed });
+      // F：车头晚一节的两节车，第二节栏架
+      addRoofCar(sp, F, zt - TRAIN_D, { speed });
+      addRoofCar(sp, F, zt - 2 * TRAIN_D, { barrier: true, speed });
+    },
+  },
+  {
+    id: 'oncomingRoof',
+    weight: 3,
+    minDist: 550,
+    build(sp, z, speed) {
+      const free = sp.freeLanes();
+      const zt = z - 38;
+      const zr = zt + C.RAMP_TO_TRAIN;
+      const zEnc = zt - 14;
+      // 迎面车走边道，剩下相邻的两条道留给玩家在车顶左右横跳
+      let O = -1;
+      for (const l of shuffle(free.filter((l) => l === 0 || l === 2))) {
+        if (sp.canAddOncoming(l, zEnc, speed)) {
+          O = l;
+          break;
+        }
+      }
+      let R;
+      let H;
+      if (O >= 0) {
+        const rest = [0, 1, 2].filter((l) => l !== O);
+        R = pick(rest);
+        H = rest[0] === R ? rest[1] : rest[0];
+      } else {
+        const pair = adjacentPair(free);
+        if (!pair) {
+          buildSoloRoof(sp, z, speed);
+          return;
+        }
+        R = pick(pair);
+        H = pair[0] === R ? pair[1] : pair[0];
+      }
+      sp.addObstacle('ramp', R, zr);
+      sp.addRampCoins(R, zr);
+      addRoofCar(sp, R, zt, { speed });
+      addRoofCar(sp, R, zt - TRAIN_D, { barrier: true, speed });
+      addRoofCar(sp, H, zt, { speed });
+      addRoofCar(sp, H, zt - TRAIN_D, { speed });
+      if (O >= 0) sp.addOncoming(O, zEnc, speed);
     },
   },
   {
     id: 'doubleRamp',
     weight: 3,
-    minDist: 600,
+    minDist: 650,
     build(sp, z, speed) {
-      const free = randLane();
+      const free = shuffle(sp.freeLanes());
+      const up = free.slice(0, Math.min(2, free.length));
       const zr = z - 20;
       const zt = zr - C.RAMP_TO_TRAIN;
-      for (const lane of [0, 1, 2]) {
-        if (lane === free) continue;
+      for (const lane of up) {
         sp.addObstacle('ramp', lane, zr);
-        sp.addObstacle('train', lane, zt);
         sp.addRampCoins(lane, zr);
-        sp.addRoofCoins(lane, zt);
+        addRoofCar(sp, lane, zt, { speed });
+        addRoofCar(sp, lane, zt - TRAIN_D, { speed });
       }
-      sp.addCoinLine(free, z - 12, 14, C.GROUND_COIN_Y, 2.6);
+      const ground = free[up.length];
+      if (ground !== undefined) sp.addCoinLine(ground, z - 12, 14, C.GROUND_COIN_Y, 2.6);
     },
   },
   {
@@ -369,15 +567,16 @@ const CHUNKS = [
     weight: 2,
     minDist: 800,
     build(sp, z, speed) {
-      const up = randLane();
+      const free = sp.freeLanes();
+      const up = pick(free);
       const zt = z - 32;
-      // 三条道全停着车，只有 up 这条道前面架了坡道
       const zr = zt + C.RAMP_TO_TRAIN;
+      // 空闲车道全排两节列车，只有 up 这条道前面架了坡道
       sp.addObstacle('ramp', up, zr);
       sp.addRampCoins(up, zr);
-      for (const lane of [0, 1, 2]) {
-        sp.addObstacle('train', lane, zt);
-        sp.addRoofCoins(lane, zt);
+      for (const lane of free) {
+        addRoofCar(sp, lane, zt, { speed });
+        addRoofCar(sp, lane, zt - TRAIN_D, { speed });
       }
     },
   },
@@ -413,6 +612,52 @@ export class Spawner {
     this.lastChunk = null;
     this.bag = [];
     this.buildMinZ = 0;
+  }
+
+  // ---- 迎面列车 ----
+
+  /** 车道是否有一辆仍在驶来的迎面列车（后续图块要避开这条道） */
+  isLaneHot(lane) {
+    for (const o of this.obstacles) {
+      if (o.vz && o.lane === lane && o.z - o.hd < 4) return true;
+    }
+    return false;
+  }
+
+  /** 可铺静态障碍的车道（避开迎面车占用的道） */
+  freeLanes() {
+    const lanes = [0, 1, 2].filter((l) => !this.isLaneHot(l));
+    return lanes.length ? lanes : [0, 1, 2];
+  }
+
+  /**
+   * 迎面车为了在「静态布局的 zEnc 处」撞上玩家，初始中心应放在哪：
+   * 迎面车相对速度是 speed + extra，让它在静态障碍 zEnc 到达玩家的同一时刻到达。
+   */
+  oncomingZ0(zEnc, speed, extra) {
+    return (zEnc * (speed + extra)) / speed - TRAIN_D / 2;
+  }
+
+  /**
+   * 能否在 lane 放一列迎面车：同一时间只允许一列；
+   * 该车道从起点到回收点之间不能有会被它追上的静态障碍（按相对速度 extra 估算）。
+   */
+  canAddOncoming(lane, zEnc, speed, extra = 12) {
+    if (this.obstacles.some((o) => o.vz)) return false;
+    const z0 = this.oncomingZ0(zEnc, speed, extra);
+    const zFront = z0 + TRAIN_D / 2;
+    // 静态障碍 z 小于 zCatch 时，会在自己回收（z=18）前被迎面车追上
+    const zCatch = (speed * zFront + 18 * extra) / (speed + extra) + 25;
+    for (const o of this.obstacles) {
+      if (o.lane !== lane) continue;
+      if (o.z - o.hd < zCatch && o.z + o.hd > z0 - TRAIN_D) return false;
+    }
+    return true;
+  }
+
+  addOncoming(lane, zEnc, speed, extra = 12) {
+    const z0 = this.oncomingZ0(zEnc, speed, extra);
+    return this.addObstacle('oncoming', lane, z0, { vz: extra });
   }
 
   /** 开局先在玩家前方铺几组，避免前十秒空跑 */
@@ -455,10 +700,11 @@ export class Spawner {
     return chosen;
   }
 
-  /** 已存在物体中最深的 z（最远端），用于判断什么时候投放下一组 */
+  /** 已存在物体中最深的 z（最远端），用于判断什么时候投放下一组；迎面列车不参与（它们是临时插入的） */
   deepestZ() {
     let d = Infinity;
     for (const o of this.obstacles) {
+      if (o.vz) continue;
       const z = o.z - o.hd;
       if (z < d) d = z;
     }
@@ -473,7 +719,7 @@ export class Spawner {
     this.pickChunk().build(this, C.SPAWN_Z, speed);
   }
 
-  addObstacle(type, lane, z) {
+  addObstacle(type, lane, z, opts = {}) {
     const def = TYPES[type];
     let arr = this.pools.get(type);
     if (!arr) {
@@ -499,12 +745,16 @@ export class Spawner {
       y0: def.y0,
       h: def.h,
       roof: def.roof,
+      vz: opts.vz || 0,
       mesh,
     };
     this.obstacles.push(o);
 
-    const back = z - def.d / 2;
-    if (back < this.buildMinZ) this.buildMinZ = back;
+    // 迎面列车是临时插入的动态物体，不参与图块最远端计算
+    if (!o.vz) {
+      const back = z - def.d / 2;
+      if (back < this.buildMinZ) this.buildMinZ = back;
+    }
     return o;
   }
 
@@ -646,7 +896,8 @@ export class Spawner {
 
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const o = this.obstacles[i];
-      o.z += dz;
+      // 普通障碍随世界以 speed 后移；迎面列车额外叠加自身速度（朝玩家冲来）
+      o.z += dz + o.vz * dt;
       o.mesh.position.z = o.z;
       if (o.z - o.hd > C.DESPAWN_Z) {
         this.disposeObstacle(o);
