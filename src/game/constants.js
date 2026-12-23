@@ -19,3 +19,18 @@ export const PLAYER_HW = 0.42; // 半宽
 export const PLAYER_HD = 0.45; // 半深
 
 export const GROUND_Y = 0;
+
+// ---- 车顶与坡道 ----
+export const TRAIN_ROOF_Y = 2.6; // 列车车顶高度，也是坡道顶端高度
+export const RAMP_WEDGE = 7; // 坡道斜面段长度
+export const RAMP_FLAT = 3; // 坡道顶部平台段长度
+export const RAMP_LEN = RAMP_WEDGE + RAMP_FLAT; // 坡道总长
+// 坡道顶端平台后缘（zr-5）与车头刚好相接：列车半长 11，所以中心距 = 5 + 11
+export const RAMP_TO_TRAIN = 16;
+// 坡道侧向进入的容差：脚底与坡面高差超过这个值就按撞侧面处理
+export const RAMP_STEP_UP = 0.35;
+
+// ---- 金币摆放 ----
+export const COIN_Y = 0.9; // 金币相对角色身体中心的抬升（跳跃弧线用）
+export const SLIDE_COIN_Y = 0.5; // 滑铲门下的金币高度
+export const GROUND_COIN_Y = 0.95; // 平铺金币高度

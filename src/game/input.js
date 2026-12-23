@@ -28,7 +28,6 @@ export function createInput(handlers) {
 
   let sx = 0;
   let sy = 0;
-  let st = 0;
 
   window.addEventListener(
     'touchstart',
@@ -36,7 +35,6 @@ export function createInput(handlers) {
       const t = e.changedTouches[0];
       sx = t.clientX;
       sy = t.clientY;
-      st = performance.now();
     },
     { passive: true }
   );
@@ -49,7 +47,6 @@ export function createInput(handlers) {
       const dy = t.clientY - sy;
       const ax = Math.abs(dx);
       const ay = Math.abs(dy);
-      const quick = performance.now() - st < 400;
 
       if (Math.max(ax, ay) < 26) {
         handlers.action();
@@ -62,9 +59,6 @@ export function createInput(handlers) {
         handlers.slide();
       } else {
         handlers.jump();
-      }
-      if (!quick) {
-        /* 慢速滑动也照常响应，不做额外处理 */
       }
     },
     { passive: true }

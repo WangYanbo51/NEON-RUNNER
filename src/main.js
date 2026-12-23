@@ -139,7 +139,11 @@ function frame(now) {
     distance += speed * dt;
     score = Math.floor(distance) + coins * 10;
 
-    spawner.update(dt, speed, player, {
+    // 顺序很重要：先推进世界，再算脚下平台，然后更新角色，最后判定碰撞
+    spawner.moveWorld(dt, speed);
+    const groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    player.update(dt, speed, true, groundY);
+    spawner.resolve(player, {
       onCoin() {
         coins += 1;
         sfx.coin();
@@ -147,15 +151,16 @@ function frame(now) {
       onHit: crash,
     });
 
-    player.update(dt, speed, true);
     world.update(dt, speed);
     hud.update({ score, coins, speed, dist: distance });
   } else if (state === 'ready') {
     // 待机演示：角色原地跑，场景缓慢滚动
-    player.update(dt, 11, true);
+    player.update(dt, 11, true, 0);
     world.update(dt, 13);
   } else {
-    player.update(dt, 0, false);
+    // 结算后角色继续受重力，能正常落回地面
+    const groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    player.update(dt, 0, false, groundY);
     world.update(dt, 0);
   }
 

@@ -226,6 +226,17 @@ export class World {
       metalness: 0.35,
     });
 
+    // 三种发光色调轮换，避免整条街看起来像复制粘贴
+    this.cityMats = [
+      this.cityMat,
+      this.cityMat.clone(),
+      this.cityMat.clone(),
+    ];
+    this.cityMats[1].emissive.setHex(0xc89bff);
+    this.cityMats[1].emissiveIntensity = 0.62;
+    this.cityMats[2].emissive.setHex(0x7fe8ff);
+    this.cityMats[2].emissiveIntensity = 1.0;
+
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const edgeGeo = new THREE.EdgesGeometry(boxGeo);
     this.edgeMatA = new THREE.LineBasicMaterial({ color: 0x22e6ff, transparent: true, opacity: 0.5 });
@@ -257,6 +268,8 @@ export class World {
     const d = 3.2 + Math.random() * 4.5;
     item.body.scale.set(w, h, d);
     item.edges.scale.set(w, h, d);
+    // 每次回收重新抽一种发光色调，避免整条街像复制粘贴
+    item.body.material = this.cityMats[(Math.random() * this.cityMats.length) | 0];
     const x = item.side * (7.6 + Math.random() * 13);
     item.group.position.set(x, h / 2, z);
   }

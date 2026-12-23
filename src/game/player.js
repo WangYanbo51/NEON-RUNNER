@@ -146,18 +146,32 @@ export class Player {
     return true;
   }
 
-  update(dt, speedRs, running = true) {
+  update(dt, speedRs, running = true, groundY = 0) {
     // 水平切轨
     const targetX = C.LANES[this.lane];
     this.x += (targetX - this.x) * Math.min(1, dt * 13);
     if (Math.abs(targetX - this.x) < 0.005) this.x = targetX;
 
-    // 垂直
+    // 垂直：脚下可能是地面、坡道斜面或车顶
+    if (this.grounded) {
+      if (groundY < this.y - 0.06) {
+        // 支撑消失：跑出车顶末端或侧向离开坡道
+        this.grounded = false;
+        this.vy = 0;
+      } else if (this.y < groundY) {
+        // 坡面上升：限速贴合，避免从侧面切进坡道时瞬间被抬上去
+        const rate = Math.max(12, speedRs * 0.55);
+        this.y = Math.min(groundY, this.y + rate * dt);
+      } else {
+        this.y = groundY;
+      }
+    }
+
     if (!this.grounded) {
       this.vy -= C.GRAVITY * dt;
       this.y += this.vy * dt;
-      if (this.y <= 0) {
-        this.y = 0;
+      if (this.y <= groundY && this.vy <= 0) {
+        this.y = groundY;
         this.vy = 0;
         this.grounded = true;
       }
@@ -206,6 +220,5 @@ export class Player {
     }
 
     this.root.position.set(this.x, this.y, C.PLAYER_Z);
-    this.light.intensity = 7;
   }
 }
