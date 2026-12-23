@@ -108,6 +108,8 @@ export class Player {
     this.grounded = true;
     this.sliding = false;
     this.slideTimer = 0;
+    this.fastFall = false; // 空中已触发过快速下坠
+    this.pendingSlide = false; // 快速下坠落地后自动接滑铲
     this.cycle = 0;
     this.body.rotation.set(0, 0, 0);
     this.body.position.set(0, 0, 0);
@@ -127,20 +129,29 @@ export class Player {
   }
 
   jump() {
+    // 只有踩在地面/车顶/坡道时才能起跳；空中（包括滑铲中）不能二段跳
+    // 滑铲中按跳直接取消滑铲起跳
     if (!this.grounded) return false;
     this.grounded = false;
     this.sliding = false;
     this.slideTimer = 0;
+    this.fastFall = false;
+    this.pendingSlide = false;
     this.vy = C.JUMP_VELOCITY;
     return true;
   }
 
   slide() {
     if (!this.grounded) {
-      // 空中按下滑铲 → 快速下坠
+      // 空中按滑铲：立即快速下坠，落地后自动接一次滑铲；同一次腾空只触发一次
+      if (this.fastFall) return false;
+      this.fastFall = true;
+      this.pendingSlide = true;
       this.vy = Math.min(this.vy, C.FAST_FALL);
       return true;
     }
+    // 正在滑铲时重复按下无效，必须等当前滑铲结束
+    if (this.sliding) return false;
     this.sliding = true;
     this.slideTimer = C.SLIDE_DURATION;
     return true;
@@ -174,6 +185,13 @@ export class Player {
         this.y = groundY;
         this.vy = 0;
         this.grounded = true;
+        this.fastFall = false;
+        // 空中按过滑铲：落地瞬间直接接滑铲
+        if (this.pendingSlide) {
+          this.pendingSlide = false;
+          this.sliding = true;
+          this.slideTimer = C.SLIDE_DURATION;
+        }
       }
     }
 
