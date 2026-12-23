@@ -496,8 +496,13 @@ export class Spawner {
 
   // ---- 支撑与碰撞 ----
 
-  /** 玩家脚下最高的可站立平台（坡道按当前位置插值） */
-  supportAt(x, z) {
+  /**
+   * 玩家脚下最高的可站立平台（坡道按当前位置插值）。
+   * airborne=true 时只认「角色腾空时脚底已经不低于」的顶面：
+   * 从地面起跳最高 2.26 米，够不到 2.6 米的车顶，所以只能走坡道上去，
+   * 跳起来横切进列车侧面会被 overlaps 判成撞车。
+   */
+  supportAt(x, z, feetY = Infinity, airborne = false) {
     let best = 0;
     for (const o of this.obstacles) {
       if (o.roof === undefined) continue;
@@ -505,6 +510,10 @@ export class Spawner {
       if (Math.abs(x - o.x) > o.hw + C.PLAYER_HW + 0.02) continue;
       if (Math.abs(z - o.z) > o.hd + C.PLAYER_HD + 0.02) continue;
       const top = o.type === 'ramp' ? rampHeight(z - o.z) : o.roof;
+      if (airborne) {
+        const tol = o.type === 'ramp' ? C.RAMP_STEP_UP : 0.15;
+        if (top > feetY + tol) continue;
+      }
       if (top > best) best = top;
     }
     return best;

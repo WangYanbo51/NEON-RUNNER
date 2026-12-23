@@ -143,7 +143,7 @@ function frame(now) {
 
     // 顺序很重要：先推进世界，再算脚下平台，然后更新角色，最后判定碰撞
     spawner.moveWorld(dt, speed);
-    groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    groundY = spawner.supportAt(player.x, C.PLAYER_Z, player.y, !player.grounded);
     player.update(dt, speed, true, groundY);
     spawner.resolve(player, {
       onCoin() {
@@ -162,7 +162,7 @@ function frame(now) {
     world.update(dt, 13);
   } else {
     // 结算后角色继续受重力，能正常落回地面
-    groundY = spawner.supportAt(player.x, C.PLAYER_Z);
+    groundY = spawner.supportAt(player.x, C.PLAYER_Z, player.y, !player.grounded);
     player.update(dt, 0, false, groundY);
     world.update(dt, 0);
   }
