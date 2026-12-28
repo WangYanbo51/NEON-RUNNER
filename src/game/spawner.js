@@ -37,8 +37,9 @@ const TYPES = {
   crate: { w: 1.75, h: 2.15, y0: 0, d: 1.7, roof: 2.15 },
   train: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: 22, roof: C.TRAIN_ROOF_Y },
   ramp: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: C.RAMP_LEN, roof: C.TRAIN_ROOF_Y },
-  // 迎面列车：车顶不能站（没有 roof 字段），整列车都是危险物
-  oncoming: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: 22 },
+  // 迎面列车：车顶可以站，但只能从相邻车顶横跳过来（从地面起跳高度够不到）；
+  // 正面撞上或从侧面切进去仍按撞击处理
+  oncoming: { w: 1.9, h: C.TRAIN_ROOF_Y, y0: 0, d: 22, roof: C.TRAIN_ROOF_Y },
   // 车顶栏架：立在地铁车顶上的矮栏杆，只能跳过去；lift 表示模型整体抬高到车顶
   roofBarrier: {
     w: 1.95,
@@ -319,7 +320,7 @@ export const CHUNKS = [
   {
     id: 'twinBlock',
     weight: 2,
-    minDist: 50,
+    minDist: 150,
     build(sp, z, speed) {
       const free = shuffle(sp.freeLanes());
       const blocked = free.slice(0, Math.min(2, free.length - 1));
@@ -337,7 +338,7 @@ export const CHUNKS = [
   {
     id: 'tripleJump',
     weight: 2,
-    minDist: 240,
+    minDist: 600,
     build(sp, z, speed) {
       const lanes = sp.freeLanes();
       const zb = z - jumpLead(speed) - 2;
@@ -348,7 +349,7 @@ export const CHUNKS = [
   {
     id: 'tripleSlide',
     weight: 2,
-    minDist: 420,
+    minDist: 1150,
     build(sp, z, speed) {
       const lanes = sp.freeLanes();
       const zg = z - 17;
@@ -359,7 +360,7 @@ export const CHUNKS = [
   {
     id: 'oncomingDodge',
     weight: 2,
-    minDist: 340,
+    minDist: 950,
     build(sp, z, speed) {
       // 迎面车走一条道，另外的空闲道全部架门框：贴着门框滑铲，和迎面车擦身而过
       const free = sp.freeLanes();
@@ -400,7 +401,7 @@ export const CHUNKS = [
   {
     id: 'rampLong',
     weight: 3,
-    minDist: 100,
+    minDist: 300,
     build(sp, z, speed) {
       const lane = pick(sp.freeLanes());
       const zr = z - 22;
@@ -418,7 +419,7 @@ export const CHUNKS = [
   {
     id: 'roofHop',
     weight: 4,
-    minDist: 200,
+    minDist: 480,
     build(sp, z, speed) {
       const free = sp.freeLanes();
       const pair = adjacentPair(free);
@@ -446,7 +447,7 @@ export const CHUNKS = [
   {
     id: 'roofTriple',
     weight: 4,
-    minDist: 300,
+    minDist: 780,
     build(sp, z, speed) {
       const free = sp.freeLanes();
       if (free.length < 3) {
@@ -476,7 +477,7 @@ export const CHUNKS = [
   {
     id: 'roofZigzag',
     weight: 4,
-    minDist: 450,
+    minDist: 1350,
     build(sp, z, speed) {
       const free = sp.freeLanes();
       if (free.length < 3) {
@@ -505,7 +506,7 @@ export const CHUNKS = [
   {
     id: 'oncomingRoof',
     weight: 3,
-    minDist: 550,
+    minDist: 1600,
     build(sp, z, speed) {
       const free = sp.freeLanes();
       const zt = z - 38;
@@ -546,7 +547,7 @@ export const CHUNKS = [
   {
     id: 'doubleRamp',
     weight: 3,
-    minDist: 650,
+    minDist: 1900,
     build(sp, z, speed) {
       const free = shuffle(sp.freeLanes());
       const up = free.slice(0, Math.min(2, free.length));
@@ -565,7 +566,7 @@ export const CHUNKS = [
   {
     id: 'trainWall',
     weight: 2,
-    minDist: 800,
+    minDist: 2300,
     build(sp, z, speed) {
       const free = sp.freeLanes();
       const up = pick(free);
@@ -594,7 +595,7 @@ export class Spawner {
     this.coinMat = new THREE.MeshStandardMaterial({
       color: 0x2a1a00,
       emissive: 0xffb31f,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 1.8,
       metalness: 0.85,
       roughness: 0.22,
     });
@@ -709,7 +710,7 @@ export class Spawner {
       if (z < d) d = z;
     }
     for (const c of this.coins) {
-      if (c.z < d) d = c.z;
+      if (!c.airTrail && c.z < d) d = c.z;
     }
     return d;
   }
@@ -740,6 +741,7 @@ export class Spawner {
       lane,
       x: C.LANES[lane],
       z,
+      prevZ: z, // 上一帧的 z，供扫掠碰撞使用
       hw: def.w / 2,
       hd: def.d / 2,
       y0: def.y0,
@@ -756,6 +758,36 @@ export class Spawner {
       if (back < this.buildMinZ) this.buildMinZ = back;
     }
     return o;
+  }
+
+  clearAhead(speed, onClear) {
+    // 至少清空 45 米，高速时留出约两秒。整组相连的坡道、车厢和栏架一起回收。
+    const reach = Math.max(45, speed * 2);
+    const edge = C.LANES.map(() => C.PLAYER_Z - reach);
+    const platforms = this.obstacles.filter(o => o.type === 'train' || o.type === 'ramp');
+    platforms.sort((a, b) => (b.z + b.hd) - (a.z + a.hd));
+    for (const o of platforms) {
+      if (o.z + o.hd >= edge[o.lane] - 0.01) {
+        edge[o.lane] = Math.min(edge[o.lane], o.z - o.hd);
+      }
+    }
+
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const o = this.obstacles[i];
+      const limit = Math.min(edge[o.lane], C.PLAYER_Z - 2 * (speed + o.vz));
+      // 使用上一帧的位置，覆盖低帧率下刚扫过玩家的薄障碍。
+      if (o.prevZ - o.hd > C.PLAYER_Z + C.PLAYER_HD || o.z + o.hd < limit) continue;
+      onClear(o);
+      this.disposeObstacle(o);
+      this.obstacles.splice(i, 1);
+    }
+
+    // 车顶和跳跃路线消失后，金币落到可拾取高度。
+    for (const c of this.coins) {
+      if (c.z < edge[C.LANES.indexOf(c.x)] || c.z > C.PLAYER_Z || c.airTrail) continue;
+      c.baseY = Math.min(c.baseY, C.GROUND_COIN_Y);
+      c.mesh.position.y = c.baseY;
+    }
   }
 
   disposeObstacle(o) {
@@ -818,7 +850,7 @@ export class Spawner {
     }
   }
 
-  addCoin(lane, z, y) {
+  addCoin(lane, z, y, airTrail = false) {
     let mesh = this.coinPool.pop();
     if (!mesh) {
       mesh = new THREE.Mesh(this.coinGeo, this.coinMat);
@@ -828,7 +860,7 @@ export class Spawner {
     mesh.position.set(C.LANES[lane], y, z);
     mesh.rotation.set(0, Math.random() * Math.PI, 0);
 
-    this.coins.push({ x: C.LANES[lane], z, baseY: y, phase: Math.random() * 6.28, mesh });
+    this.coins.push({ airTrail, x: C.LANES[lane], z, prevZ: z, baseY: y, phase: Math.random() * 6.28, mesh });
 
     if (z < this.buildMinZ) this.buildMinZ = z;
   }
@@ -847,7 +879,7 @@ export class Spawner {
    * 从地面起跳最高 2.26 米，够不到 2.6 米的车顶，所以只能走坡道上去，
    * 跳起来横切进列车侧面会被 overlaps 判成撞车。
    */
-  supportAt(x, z, feetY = Infinity, airborne = false) {
+  supportAt(x, z, feetY = Infinity, airborne = false, prevX = x) {
     let best = 0;
     for (const o of this.obstacles) {
       if (o.roof === undefined) continue;
@@ -855,48 +887,104 @@ export class Spawner {
       if (Math.abs(x - o.x) > o.hw + C.PLAYER_HW + 0.02) continue;
       if (Math.abs(z - o.z) > o.hd + C.PLAYER_HD + 0.02) continue;
       const top = o.type === 'ramp' ? rampHeight(z - o.z) : o.roof;
-      if (airborne) {
-        const tol = o.type === 'ramp' ? C.RAMP_STEP_UP : 0.15;
-        if (top > feetY + tol) continue;
+      if (o.type === 'ramp') {
+        // 同轨前进时比较帧初的脚底和坡面。横切进来时只允许从当前坡面上方落下。
+        const sameLane = Math.abs(prevX - o.x) <= o.hw + C.PLAYER_HW;
+        const entry = sameLane ? rampHeight(z - o.prevZ) : top;
+        if (feetY + C.RAMP_STEP_UP < entry) continue;
+      } else if (airborne && top > feetY + 0.15) {
+        continue;
       }
       if (top > best) best = top;
     }
     return best;
   }
 
+  /**
+   * 本帧内障碍/金币与玩家在 z 轴重合那一刻的脚底高度。
+   * 低帧率下一帧可能跨过整个障碍，用帧初/帧末高度按经过 z=0 的时刻线性插值，
+   * 避免用错端点高度导致「跳过栏杆却被判撞」或「贴地穿过却被判过」。
+   */
+  contactY(p, zPrev, zCur) {
+    if (p.prevY === undefined || zCur === zPrev) return p.y;
+    if (zCur > zPrev) {
+      if (zCur <= C.PLAYER_Z) return p.y; // 还在玩家前方，取帧末
+      if (zPrev >= C.PLAYER_Z) return p.prevY; // 帧初就已越过，取帧初
+    } else {
+      if (zPrev <= C.PLAYER_Z) return p.y;
+      if (zCur >= C.PLAYER_Z) return p.prevY;
+    }
+    const t = (C.PLAYER_Z - zPrev) / (zCur - zPrev);
+    return p.prevY + (p.y - p.prevY) * Math.max(0, Math.min(1, t));
+  }
+
   overlaps(p, o) {
     if (Math.abs(p.x - o.x) >= p.hw + o.hw) return false;
-    if (Math.abs(C.PLAYER_Z - o.z) >= p.hd + o.hd) return false;
+
+    // z 轴扫掠：用上一帧到本帧障碍扫过的区间去撞玩家窗口，薄障碍在低帧率下也不会被整帧跨过
+    const lim = p.hd + o.hd;
+    const zPrev = o.prevZ === undefined ? o.z : o.prevZ;
+    const zLo = Math.min(zPrev, o.z);
+    const zHi = Math.max(zPrev, o.z);
+    if (zHi <= C.PLAYER_Z - lim || zLo >= C.PLAYER_Z + lim) return false;
 
     if (o.type === 'ramp') {
-      // 坡道是地形：脚底贴近坡面（从低端上坡）才不致命；
-      // 从侧面或高处切进来按撞侧面处理，防止被支撑逻辑直接抬上车顶
-      const surf = rampHeight(C.PLAYER_Z - o.z);
-      return surf > p.y + C.RAMP_STEP_UP;
+      return rampHeight(C.PLAYER_Z - o.z) > p.y + C.RAMP_STEP_UP;
     }
+
+    const y = this.contactY(p, zPrev, o.z);
 
     const top = o.y0 + o.h;
     // 已经站到顶面上（车顶/箱顶）不算撞
-    if (o.roof !== undefined && p.y >= top - 0.15) return false;
+    if (o.roof !== undefined && y >= top - 0.15) return false;
 
-    return p.y < top && p.y + p.h > o.y0;
+    return y < top && y + p.h > o.y0;
+  }
+
+  attractCoins(player, speed, fieldTime) {
+    const p = player.hitbox();
+    const reach = speed * 0.32;
+    for (const c of this.coins) {
+      if (c.z < C.PLAYER_Z - Math.min(reach, speed * fieldTime) || c.prevZ > C.PLAYER_Z) continue;
+      const t = Math.min(1, 1 + (c.z - C.PLAYER_Z) / reach);
+      const pull = t * t;
+      c.mesh.position.x = c.x + (p.x - c.x) * pull;
+      c.mesh.position.y += (p.y + p.h / 2 - c.mesh.position.y) * pull;
+      c.attracted = true;
+    }
   }
 
   touchesCoin(p, c) {
+    if (c.attracted) return c.z >= C.PLAYER_Z;
     if (Math.abs(p.x - c.x) > 0.92) return false;
-    if (Math.abs(c.z - C.PLAYER_Z) > 0.95) return false;
-    const center = p.y + p.h * 0.5;
+    // 金币同样做 z 轴扫掠，高帧间隔下不会漏吃
+    const zPrev = c.prevZ === undefined ? c.z : c.prevZ;
+    const zLo = Math.min(zPrev, c.z);
+    const zHi = Math.max(zPrev, c.z);
+    if (zHi <= C.PLAYER_Z - 0.95 || zLo >= C.PLAYER_Z + 0.95) return false;
+    const y = this.contactY(p, zPrev, c.z);
+    const center = y + p.h * 0.5;
     return Math.abs(center - c.mesh.position.y) < 1.2;
   }
 
-  /** 只负责推进世界：移动、回收、按需投放 */
-  moveWorld(dt, speed) {
+  /** 后半程强度：距离超过 OVERDRIVE_START 后在 OVERDRIVE_RAMP 米内从 0 线性升到 1 */
+  overdrive() {
+    const t = (this.traveled - C.OVERDRIVE_START) / C.OVERDRIVE_RAMP;
+    return Math.max(0, Math.min(1, t));
+  }
+
+  /**
+   * 推进世界：移动、回收、按需投放。
+   * allowSpawn=false 时只移动不投放（结算后世界减速时用）。
+   */
+  moveWorld(dt, speed, allowSpawn = true) {
     const dz = speed * dt;
     this.traveled += dz;
 
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const o = this.obstacles[i];
       // 普通障碍随世界以 speed 后移；迎面列车额外叠加自身速度（朝玩家冲来）
+      o.prevZ = o.z;
       o.z += dz + o.vz * dt;
       o.mesh.position.z = o.z;
       if (o.z - o.hd > C.DESPAWN_Z) {
@@ -907,8 +995,11 @@ export class Spawner {
 
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const c = this.coins[i];
+      c.prevZ = c.z;
       c.z += dz;
       c.phase += dt * 4;
+      c.attracted = false;
+      c.mesh.position.x = c.x;
       c.mesh.position.z = c.z;
       c.mesh.position.y = c.baseY + Math.sin(c.phase) * 0.09;
       c.mesh.rotation.y += dt * 3.4;
@@ -918,8 +1009,10 @@ export class Spawner {
       }
     }
 
-    // 最后一组过去足够距离后再投放下一组
-    const gap = 14 + speed * 0.45;
+    if (!allowSpawn) return;
+
+    // 最后一组过去足够距离后再投放下一组；后半程间隔略微收紧
+    const gap = 14 + speed * 0.45 - C.OVERDRIVE_GAP_TIGHTEN * this.overdrive();
     if (this.deepestZ() > C.SPAWN_Z + gap) {
       this.spawnChunk(speed);
     }
@@ -928,24 +1021,18 @@ export class Spawner {
   /** 负责判定：碰撞与吃金币，需在玩家更新之后调用 */
   resolve(player, cb) {
     const p = player.hitbox();
-    let hit = false;
-
-    for (const o of this.obstacles) {
-      if (this.overlaps(p, o)) {
-        hit = true;
-        break;
-      }
-    }
+    const hit = this.obstacles.find(o => !o.passed && this.overlaps(p, o));
 
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const c = this.coins[i];
       if (!hit && this.touchesCoin(p, c)) {
+        const pos = { x: c.mesh.position.x, y: c.mesh.position.y, z: c.z };
         this.disposeCoin(c);
         this.coins.splice(i, 1);
-        if (cb && cb.onCoin) cb.onCoin();
+        if (cb && cb.onCoin) cb.onCoin(pos);
       }
     }
 
-    if (hit && cb && cb.onHit) cb.onHit();
+    if (hit && cb && cb.onHit) cb.onHit(hit);
   }
 }

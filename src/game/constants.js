@@ -5,8 +5,14 @@ export const SPAWN_Z = -178; // 障碍物生成位置
 export const DESPAWN_Z = 18; // 越过相机后回收
 
 export const SPEED_START = 17;
-export const SPEED_MAX = 47;
-export const SPEED_ACCEL = 0.42; // 每秒加速度
+export const SPEED_MAX = 47; // 常规速度上限（约 88 秒达到）
+export const SPEED_ACCEL = 0.34; // 每秒加速度
+export const SPEED_MAX_LATE = 54; // 「后半程」速度上限
+// ---- 后半程：距离超过 OVERDRIVE_START 后，heat 在 OVERDRIVE_RAMP 米内从 0 升到 1，
+//      速度上限抬升到 SPEED_MAX_LATE，投放间隔收紧 OVERDRIVE_GAP_TIGHTEN 米 ----
+export const OVERDRIVE_START = 2600;
+export const OVERDRIVE_RAMP = 800;
+export const OVERDRIVE_GAP_TIGHTEN = 4;
 
 export const GRAVITY = 34;
 export const JUMP_VELOCITY = 12.4; // 跳跃高度约 2.26，滞空约 0.73s

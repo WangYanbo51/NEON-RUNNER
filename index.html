@@ -18,13 +18,40 @@
           <span class="label">SCORE</span>
           <span class="value" id="score">0</span>
           <span class="coin-line"><i class="coin-icon"></i><b id="coins">0</b></span>
+          <span id="zone"></span>
+          <span id="chase" hidden></span>
+          <div class="field" id="field" hidden>
+            <span id="field-text"></span>
+            <div class="field-track"><i id="field-fill"></i></div>
+          </div>
+          <span class="combo" id="combo">连击 ×3</span>
         </div>
         <div class="meter-box">
           <div class="meter"><span>SPEED</span><b id="speed">0</b><em>km/h</em></div>
           <div class="meter"><span>DIST</span><b id="dist">0</b><em>m</em></div>
+          <div class="hud-actions">
+            <button class="icon-btn" id="btn-mute" type="button" aria-label="静音 (M)" title="静音 (M)" aria-pressed="false">
+              <svg class="ico-on" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z" fill="currentColor" />
+                <path d="M15.2 8.6a4.8 4.8 0 0 1 0 6.8M17.8 6a8.6 8.6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <svg class="ico-off" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z" fill="currentColor" />
+                <path d="M15.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button class="icon-btn" id="btn-pause" type="button" aria-label="暂停 (Esc)" title="暂停 (Esc)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+                <rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
     </div>
+
+    <div id="floaters" class="floaters" aria-hidden="true"></div>
 
     <div id="overlay-ready" class="overlay">
       <div class="panel">
@@ -35,21 +62,37 @@
           <div class="key"><kbd>←</kbd><kbd>→</kbd><em>切换轨道</em></div>
           <div class="key"><kbd>↑</kbd><kbd>Space</kbd><em>跳跃</em></div>
           <div class="key"><kbd>↓</kbd><em>滑铲</em></div>
+          <div class="key"><kbd>Esc</kbd><em>暂停</em></div>
+          <div class="key"><kbd>M</kbd><em>静音</em></div>
         </div>
         <button class="cta" id="btn-start">开始奔跑</button>
-        <p class="hint">手机端上下左右滑动操作</p>
+        <p class="hint">拾取道具自动生效 · 磁场吸金翻倍 · 滑板挡撞清障 · 背包飞行<br>手机滑动操作 · 轻点跳跃</p>
+      </div>
+    </div>
+
+    <div id="overlay-pause" class="overlay is-hidden">
+      <div class="panel pause">
+        <div class="eyebrow">SYSTEM PAUSED</div>
+        <h2>暂 停</h2>
+        <p class="sub">追捕时坚持 8 秒，或拾取背包甩开无人机</p>
+        <div class="pause-actions">
+          <button class="cta" id="btn-resume">继续奔跑</button>
+          <button class="ghost" id="btn-restart-pause">重新开始</button>
+        </div>
+        <p class="hint">按 Esc / P 或 空格 继续</p>
       </div>
     </div>
 
     <div id="overlay-over" class="overlay is-hidden">
       <div class="panel over">
         <div class="eyebrow danger">SYSTEM CRASH</div>
-        <h2>撞 击</h2>
+        <h2 id="over-title">撞 击</h2>
         <div class="result">
           <div class="res"><span>得分</span><b id="final-score">0</b></div>
           <div class="res"><span>金币</span><b id="final-coins">0</b></div>
           <div class="res"><span>距离</span><b id="final-dist">0</b></div>
         </div>
+        <div class="record is-hidden" id="new-record">NEW RECORD · 新纪录</div>
         <div class="best">最高分 <b id="best-score">0</b></div>
         <button class="cta" id="btn-retry">再来一次</button>
         <p class="hint">按 Enter / 空格 快速重开</p>
